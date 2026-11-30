@@ -40,7 +40,6 @@ contains
                                            coord_system_xyz, coord_space_wchi
     use mixing_config_mod,          only : method_3d_smag,                &
                                            smag_l_calc_UseDx,             &
-                                           w_conversion_simple
 
     implicit none
 
@@ -48,7 +47,7 @@ contains
 
     call feign_mixing_config( viscosity     = .false.,             &
                               viscosity_mu  = 0.0_r_def,           &
-                              w_conversion  = w_conversion_simple, &
+                              strict_w_conversion  = .false.,      &
                               smagorinsky   = .false.,             &
                               mix_factor    = 0.2_r_def,           &
                               method        = method_3d_smag,      &

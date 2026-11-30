@@ -39,8 +39,9 @@ module smagorinsky_alg_mod
   ! Algorithms
   use moisture_conservation_alg_mod,                                           &
                                  only: moisture_conservation_alg
-  use physics_mappings_alg_mod,  only: map_physics_scalars
-  use convert_w2_wind_alg_mod,   only: convert_w2_wind_alg
+  use physics_mappings_alg_mod,  only: map_physics_scalars,                    &
+                                       convert_w2_to_physics_wind_alg,         &
+                                       convert_physics_to_w2_wind_alg
 #ifdef UM_PHYSICS
   use pc2_force_response_alg_mod,                                              &
                                  only: pc2_force_response_alg
@@ -604,7 +605,7 @@ subroutine smagorinsky_alg( config, dtheta_io, du_io, mr, theta, u,   &
           )                                                                    &
       )
 
-      call convert_w2_wind_alg(config, u_physics, u, .true._l_def)
+      call convert_w2_to_physics_wind_alg(config, u_physics, u)
 
       ! This invoke must be separated from the former one.
       call invoke(                                                             &
@@ -641,7 +642,7 @@ subroutine smagorinsky_alg( config, dtheta_io, du_io, mr, theta, u,   &
           )                                                                    &
       )
 
-      call convert_w2_wind_alg(config, du, du_physics, .false._l_def)
+      call convert_physics_to_w2_wind_alg(config, du, du_physics)
     else
       ! Non-conservative Smagorinsky diffusion, using Laplacian directly
       height_w2 => get_height_fv(config, mesh, W2)

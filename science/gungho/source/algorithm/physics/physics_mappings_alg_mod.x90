@@ -18,10 +18,12 @@ module physics_mappings_alg_mod
   use sci_geometric_constants_mod,      only: get_height_fv, get_panel_id, &
                                               get_coordinates,             &
                                               get_face_selector_ew,        &
-                                              get_face_selector_ns
+                                              get_face_selector_ns,        &
+                                              get_detj_at_w2_fv,           &
+                                              get_dA_at_w2
   use integer_field_mod,                only: integer_field_type
   use log_mod,                          only: LOG_LEVEL_ERROR, log_event, &
-                                              LOG_LEVEL_DEBUG
+                                              LOG_LEVEL_DEBUG, log_scratch_space
   use mesh_mod,                         only: mesh_type, geometry_spherical
   use quadrature_xyoz_mod,              only: quadrature_xyoz_type
   use quadrature_rule_gaussian_mod,     only: quadrature_rule_gaussian_type
@@ -44,6 +46,7 @@ module physics_mappings_alg_mod
   use sci_nodal_xyz_coordinates_kernel_mod, &
                                         only: nodal_xyz_coordinates_kernel_type
   use sci_field_minmax_alg_mod,         only: log_field_minmax
+  use convert_w2_wind_kernel_mod,       only: convert_w2_wind_kernel_type
 
   ! Configuration modules
   use base_mesh_config_mod,      only: geometry, topology
@@ -55,7 +58,8 @@ module physics_mappings_alg_mod
 
   private
 
-  public :: map_physics_scalars, map_physics_winds, split_wind_alg
+  public :: map_physics_scalars, map_physics_winds, split_wind_alg, &
+            convert_w2_to_physics_wind_alg, convert_physics_to_w2_wind_alg
 
 contains
 
@@ -323,5 +327,105 @@ contains
     end select
 
   end subroutine split_wind_alg
+
+  !> @details Convert prognostic W2 wind into physical wind on faces
+  !> @param[in]     config            Application namelist configuration object
+  !> @param[in,out] u_physics         Physical wind on faces
+  !> @param[in]     u                 Prognostic W2 wind field
+  subroutine convert_w2_to_physics_wind_alg(config, u_physics, u)
+
+    implicit none
+
+    type(config_type), intent(in)    :: config
+    type(field_type),  intent(inout) :: u_physics
+    type(field_type),  intent(in)    :: u
+
+    type(field_type),         pointer :: chi(:)
+    type(field_type),         pointer :: dA
+    type(field_type),         pointer :: detj_w2
+    type(integer_field_type), pointer :: face_selector_ew
+    type(integer_field_type), pointer :: face_selector_ns
+    type(mesh_type),          pointer :: mesh
+
+    logical(l_def), parameter :: prog_to_phys = .true._l_def
+
+    mesh => u % get_mesh()
+    dA   => get_dA_at_w2( mesh )
+
+    if (config % mixing % strict_w_conversion()) then
+      face_selector_ew => get_face_selector_ew( mesh )
+      face_selector_ns => get_face_selector_ns( mesh )
+      chi              => get_coordinates( mesh )
+      detj_w2 => get_detj_at_w2_fv(mesh)
+
+      if (coord_system /= coord_system_native .or.                       &
+          u % get_element_order_h() /= 0 .or.                            &
+          u % get_element_order_v() /= 0) then
+        write(log_scratch_space,'(A)')                                   &
+          'Strict wind conversion supports only native coordinate'//     &
+          ' and minimum order W2 field.'
+        call log_event( log_scratch_space, LOG_LEVEL_ERROR )
+      end if
+
+      call invoke( convert_w2_wind_kernel_type(u_physics, u,             &
+                                                detj_w2, dA, chi(3),     &
+                                                face_selector_ew,        &
+                                                face_selector_ns,        &
+                                                prog_to_phys) )
+    else
+      call invoke( X_divideby_Y(u_physics, u, dA) )
+    end if
+
+  end subroutine convert_w2_to_physics_wind_alg
+
+  !> @details Convert physical wind on faces into prognostic W2 wind
+  !> @param[in]     config            Application namelist configuration object
+  !> @param[in,out] u                 Prognostic W2 wind field
+  !> @param[in]     u_physics         Physical wind on faces
+  subroutine convert_physics_to_w2_wind_alg(config, u, u_physics)
+
+    implicit none
+
+    type(config_type), intent(in)    :: config
+    type(field_type),  intent(inout) :: u
+    type(field_type),  intent(in)    :: u_physics
+
+    type(field_type),         pointer :: chi(:)
+    type(field_type),         pointer :: dA
+    type(field_type),         pointer :: detj_w2
+    type(integer_field_type), pointer :: face_selector_ew
+    type(integer_field_type), pointer :: face_selector_ns
+    type(mesh_type),          pointer :: mesh
+
+    logical(l_def), parameter :: prog_to_phys = .false._l_def
+
+    mesh => u_physics % get_mesh()
+    dA   => get_dA_at_w2( mesh )
+
+    if (config % mixing % strict_w_conversion()) then
+      face_selector_ew => get_face_selector_ew( mesh )
+      face_selector_ns => get_face_selector_ns( mesh )
+      chi              => get_coordinates( mesh )
+      detj_w2 => get_detj_at_w2_fv(mesh)
+
+      if (coord_system /= coord_system_native .or.                      &
+          u_physics % get_element_order_h() /= 0 .or.                   &
+          u_physics % get_element_order_v() /= 0) then
+        write(log_scratch_space,'(A)')                                  &
+          'Strict wind conversion supports only native coordinate'//    &
+          ' and minimum order W2 field.'
+        call log_event( log_scratch_space, LOG_LEVEL_ERROR )
+      end if
+
+      call invoke( convert_w2_wind_kernel_type(u, u_physics,            &
+                                               detj_w2, dA, chi(3),     &
+                                               face_selector_ew,        &
+                                               face_selector_ns,        &
+                                               prog_to_phys) )
+    else
+      call invoke( X_times_Y(u, u_physics, dA) )
+    end if
+
+  end subroutine convert_physics_to_w2_wind_alg
 
 end module physics_mappings_alg_mod

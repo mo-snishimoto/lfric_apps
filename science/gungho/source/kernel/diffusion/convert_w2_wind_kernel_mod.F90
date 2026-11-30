@@ -6,7 +6,7 @@
 
 !> @brief Do conversion between physical wind on faces and prognostic u in LFRic
 !> @details
-module convert_w2_wind_strict_kernel_mod
+module convert_w2_wind_kernel_mod
 
   use argument_mod,                  only: arg_type, func_type,                &
                                            GH_FIELD, GH_SCALAR,                &
@@ -32,7 +32,7 @@ module convert_w2_wind_strict_kernel_mod
   !---------------------------------------------------------------------------
   !> The type declaration for the kernel. Contains the metadata needed by the
   !> Psy layer.
-  type, public, extends(kernel_type) :: convert_w2_wind_strict_kernel_type
+  type, public, extends(kernel_type) :: convert_w2_wind_kernel_type
     private
     type(arg_type) :: meta_args(8) = (/                                        &
          arg_type(GH_FIELD,  GH_REAL,    GH_WRITE, W2),                        & ! u_out
@@ -50,13 +50,13 @@ module convert_w2_wind_strict_kernel_mod
     integer :: operates_on = CELL_COLUMN
     integer :: gh_shape = GH_EVALUATOR
   contains
-    procedure, nopass :: convert_w2_wind_strict_code
+    procedure, nopass :: convert_w2_wind_code
   end type
 
   !---------------------------------------------------------------------------
   ! Contained functions/subroutines
   !---------------------------------------------------------------------------
-  public :: convert_w2_wind_strict_code
+  public :: convert_w2_wind_code
 
 contains
 
@@ -81,20 +81,20 @@ contains
 !! @param[in]     ndf_2d              Number of DOFs for 2D W3 space
 !! @param[in]     undf_2d             Number of unique DOFs for 2D W3 space
 !! @param[in]     map_2d              DoF map for 2D W3
-subroutine convert_w2_wind_strict_code(nlayers,                                &
-                                       u_out,                                  &
-                                       u_in,                                   &
-                                       detj_w2,                                &
-                                       dA,                                     &
-                                       chi3,                                   &
-                                       face_selector_ew,                       &
-                                       face_selector_ns,                       &
-                                       prog_to_phys,                           &
-                                       ndf_w2, undf_w2, map_w2,                &
-                                       ndf_wx, undf_wx, map_wx,                &
-                                       diff_basis_wx,                          &
-                                       ndf_2d, undf_2d, map_2d                 &
-                                      )
+subroutine convert_w2_wind_code(nlayers,                                       &
+                                u_out,                                         &
+                                u_in,                                          &
+                                detj_w2,                                       &
+                                dA,                                            &
+                                chi3,                                          &
+                                face_selector_ew,                              &
+                                face_selector_ns,                              &
+                                prog_to_phys,                                  &
+                                ndf_w2, undf_w2, map_w2,                       &
+                                ndf_wx, undf_wx, map_wx,                       &
+                                diff_basis_wx,                                 &
+                                ndf_2d, undf_2d, map_2d                        &
+                                )
   implicit none
 
   ! Arguments
@@ -116,7 +116,8 @@ subroutine convert_w2_wind_strict_code(nlayers,                                &
 
   ! Internal variables
   integer(kind=i_def) :: j, k, kk, df, bt, idxs, idxe
-  real(kind=r_def), dimension(nlayers,2) :: dzdx1, dzdx2, dzdx3, detj
+  real(kind=r_def), dimension(nlayers+1) :: dzdx1, dzdx2
+  real(kind=r_def), dimension(nlayers,2) :: dzdx3, detj
   real(kind=r_def), dimension(nlayers+1) :: rmult_wt, vz_base_wt
 
   integer(kind=i_def), parameter :: vertical_dofs(2) = (/B, T/)
@@ -125,22 +126,29 @@ subroutine convert_w2_wind_strict_code(nlayers,                                &
   rmult_wt(2:nlayers) = 0.5_r_def
   rmult_wt(nlayers+1) = 1.0_r_def
 
-  ! Calculate dz/dx[1-3] at the cell bottom & top
-  dzdx1(:,:) = 0.0_r_def
-  dzdx2(:,:) = 0.0_r_def
+  dzdx1(:) = 0.0_r_def
+  dzdx2(:) = 0.0_r_def
   dzdx3(:,:) = 0.0_r_def
+  ! Calculate dz/dx3 at the cell bottom & top
+  ! dz/dx3 is discontinuous across cell interfaces,
+  ! so we calculate it separately at the bottom and top of the cell
   do kk = 1, 2
     bt = vertical_dofs(kk)
     do df = 1, ndf_wx
       idxs = map_wx(df)
       idxe = map_wx(df) + nlayers - 1
-      dzdx1(:, kk) = dzdx1(:, kk) + &
-        chi3(idxs:idxe)*diff_basis_wx(1, df, bt)
-      dzdx2(:, kk) = dzdx2(:, kk) + &
-        chi3(idxs:idxe)*diff_basis_wx(2, df, bt)
       dzdx3(:, kk) = dzdx3(:, kk) + &
         chi3(idxs:idxe)*diff_basis_wx(3, df, bt)
     end do
+  end do
+  ! Calculate dz/dx[12] at the cell bottom
+  do df = 1, ndf_wx
+    idxs = map_wx(df)
+    idxe = map_wx(df) + nlayers - 1
+    dzdx1(1:nlayers) = dzdx1(1:nlayers) + &
+      chi3(idxs:idxe)*diff_basis_wx(1, df, B)
+    dzdx2(1:nlayers) = dzdx2(1:nlayers) + &
+      chi3(idxs:idxe)*diff_basis_wx(2, df, B)
   end do
 
   ! Calculate jacobian at the bottom
@@ -174,8 +182,8 @@ subroutine convert_w2_wind_strict_code(nlayers,                                &
       bt = vertical_dofs(kk)
       do k = 1, nlayers
         u_out(map_w2(bt)+k-1) = u_out(map_w2(bt)+k-1) + ( &
-          0.5_r_def*(u_in(map_w2(W)+k-1) + u_in(map_w2(E)+k-1))*dzdx1(k,kk) - &
-          0.5_r_def*(u_in(map_w2(S)+k-1) + u_in(map_w2(N)+k-1))*dzdx2(k,kk) + &
+          0.5_r_def*(u_in(map_w2(W)+k-1) + u_in(map_w2(E)+k-1))*dzdx1(k+kk-1) - &
+          0.5_r_def*(u_in(map_w2(S)+k-1) + u_in(map_w2(N)+k-1))*dzdx2(k+kk-1) + &
                                            u_in(map_w2(bt)+k-1)*dzdx3(k,kk) ) &
           / detj(k,kk)
       end do
@@ -206,10 +214,10 @@ subroutine convert_w2_wind_strict_code(nlayers,                                &
           rmult_wt(kk+k-1) * 0.5_r_def * (                             &
             ( u_in(map_w2(W)+k-1)*dA(map_w2(W)+k-1) +                  &
               u_in(map_w2(E)+k-1)*dA(map_w2(E)+k-1)                    &
-            ) * dzdx1(k,kk) -                                          &
+            ) * dzdx1(k+kk-1) -                                          &
             ( u_in(map_w2(S)+k-1)*dA(map_w2(S)+k-1) +                  &
               u_in(map_w2(N)+k-1)*dA(map_w2(N)+k-1)                    &
-            ) * dzdx2(k,kk)                                            &
+            ) * dzdx2(k+kk-1)                                            &
           ) / detj(k,kk)
         vz_base_wt(k+kk-1) = vz_base_wt(k+kk-1) +                      &
           rmult_wt(kk+k-1) * dzdx3(k,kk) / detj(k,kk)
@@ -221,6 +229,6 @@ subroutine convert_w2_wind_strict_code(nlayers,                                &
 
   end if
 
-end subroutine convert_w2_wind_strict_code
+end subroutine convert_w2_wind_code
 
-end module convert_w2_wind_strict_kernel_mod
+end module convert_w2_wind_kernel_mod

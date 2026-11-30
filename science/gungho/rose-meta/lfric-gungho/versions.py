@@ -421,7 +421,7 @@ class vn32_t395(MacroUpgrade):
     def upgrade(self, config, meta_config=None):
         # Commands From: rose-meta/lfric-gungho
         self.add_setting(
-            config, ["namelist:mixing", "w_conversion"], "'simple'"
+            config, ["namelist:mixing", "strict_w_conversion"], ".false."
         )
 
         return config, self.reports

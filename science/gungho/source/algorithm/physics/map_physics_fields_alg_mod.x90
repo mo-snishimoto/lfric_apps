@@ -14,8 +14,8 @@ module map_physics_fields_alg_mod
   use field_collection_mod,         only: field_collection_type
   use physics_mappings_alg_mod,     only: map_physics_winds,           &
                                           map_physics_scalars,         &
-                                          split_wind_alg
-  use convert_w2_wind_alg_mod,      only: convert_w2_wind_alg
+                                          split_wind_alg,              &
+                                          convert_w2_to_physics_wind_alg
   use moist_dyn_mod,                only: num_moist_factors, total_mass
   use sci_extract_w_kernel_mod,     only: extract_w_kernel_type
   use smagorinsky_shear_kernel_mod, only: smagorinsky_shear_kernel_type
@@ -126,7 +126,7 @@ contains
     ! map dynamics winds into physics space
     dA => get_da_at_w2(mesh)
     call velocity_w2v%copy_field_properties(dA_at_wth)
-    call convert_w2_wind_alg(config, u_physics, u, .true._l_def)
+    call convert_w2_to_physics_wind_alg(config, u_physics, u)
     call invoke( extract_w_kernel_type(dA_at_wth, dA),           &
                  extract_w_kernel_type(velocity_w2v, u),         &
                  inc_X_divideby_Y(velocity_w2v, dA_at_wth) )

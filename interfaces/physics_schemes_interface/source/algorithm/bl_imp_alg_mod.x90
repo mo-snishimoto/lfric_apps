@@ -31,8 +31,8 @@ module bl_imp_alg_mod
                               output_diags_for_bl_imp
   use log_mod,                       only: log_event, LOG_LEVEL_DEBUG
   use mesh_mod,                      only: mesh_type
-  use physics_mappings_alg_mod,      only: map_physics_winds
-  use convert_w2_wind_alg_mod,       only: convert_w2_wind_alg
+  use physics_mappings_alg_mod,      only: map_physics_winds, &
+                                           convert_physics_to_w2_wind_alg
   use blayer_config_mod,             only: fric_heating
   use derived_config_mod,            only: l_esm_couple
   use esm_couple_config_mod,         only: l_esm_couple_test
@@ -347,7 +347,7 @@ contains
                 ! Map the wind back into dynamics quantities
                 inc_X_times_Y(dissip, dA) )
 
-    call convert_w2_wind_alg(config, du_bl, du_physics, .false._l_def)
+    call convert_physics_to_w2_wind_alg(config, du_bl, du_physics)
 
     call u_physics_star%field_final()
 
