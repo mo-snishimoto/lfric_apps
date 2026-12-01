@@ -34,10 +34,11 @@ module convert_w2_wind_kernel_mod
   !> Psy layer.
   type, public, extends(kernel_type) :: convert_w2_wind_kernel_type
     private
-    type(arg_type) :: meta_args(8) = (/                                        &
+    type(arg_type) :: meta_args(9) = (/                                        &
          arg_type(GH_FIELD,  GH_REAL,    GH_WRITE, W2),                        & ! u_out
          arg_type(GH_FIELD,  GH_REAL,    GH_READ,  W2),                        & ! u_in
-         arg_type(GH_FIELD,  GH_REAL,    GH_READ,  W2),                        & ! detj_w2
+         arg_type(GH_FIELD,  GH_REAL,    GH_READ,  W2),                        & ! detj_w2_above
+         arg_type(GH_FIELD,  GH_REAL,    GH_READ,  W2),                        & ! detj_w2_below
          arg_type(GH_FIELD,  GH_REAL,    GH_READ,  W2),                        & ! dA
          arg_type(GH_FIELD,  GH_REAL,    GH_READ,  ANY_SPACE_9),               & ! chi3
          arg_type(GH_FIELD,  GH_INTEGER, GH_READ,  ANY_DISCONTINUOUS_SPACE_1), & ! face_selector_ew
@@ -64,7 +65,8 @@ contains
 !! @param[in]     nlayers             Number of layers
 !! @param[in,out] u_out               Output W2 wind field
 !! @param[in]     u_in                Input W2 wind field
-!! @param[in]     detj_w2             Jacobian at W2 point
+!! @param[in]     detj_w2_above       Jacobian at W2 point above
+!! @param[in]     detj_w2_below       Jacobian at W2 point below
 !! @param[in]     dA                  Area element in W2
 !! @param[in]     chi3                Third coordinate field in Wchi
 !! @param[in]     face_selector_ew    Field indicating which W/E faces to loop
@@ -84,7 +86,8 @@ contains
 subroutine convert_w2_wind_code(nlayers,                                       &
                                 u_out,                                         &
                                 u_in,                                          &
-                                detj_w2,                                       &
+                                detj_w2_above,                                 &
+                                detj_w2_below,                                 &
                                 dA,                                            &
                                 chi3,                                          &
                                 face_selector_ew,                              &
@@ -107,7 +110,10 @@ subroutine convert_w2_wind_code(nlayers,                                       &
   integer(kind=i_def), intent(in) :: map_2d(ndf_2d)
 
   real(kind=r_def),    dimension(undf_w2),  intent(inout) :: u_out
-  real(kind=r_def),    dimension(undf_w2),  intent(in)    :: u_in, detj_w2, dA
+  real(kind=r_def),    dimension(undf_w2),  intent(in)    :: u_in,             &
+                                                             detj_w2_above,    &
+                                                             detj_w2_below,    &
+                                                             dA
   real(kind=r_def),    dimension(undf_wx),  intent(in)    :: chi3
   integer(kind=i_def), dimension(undf_2d),  intent(in)    :: face_selector_ew
   integer(kind=i_def), dimension(undf_2d),  intent(in)    :: face_selector_ns
@@ -115,12 +121,10 @@ subroutine convert_w2_wind_code(nlayers,                                       &
   real(kind=r_def), intent(in) :: diff_basis_wx(3,ndf_wx,ndf_w2)
 
   ! Internal variables
-  integer(kind=i_def) :: j, k, kk, df, bt, idxs, idxe
+  integer(kind=i_def) :: j, k, df, idxs, idxe
   real(kind=r_def), dimension(nlayers+1) :: dzdx1, dzdx2
-  real(kind=r_def), dimension(nlayers,2) :: dzdx3, detj
-  real(kind=r_def), dimension(nlayers+1) :: rmult_wt, vz_base_wt
-
-  integer(kind=i_def), parameter :: vertical_dofs(2) = (/B, T/)
+  real(kind=r_def), dimension(nlayers+1) :: dzdx3_ov_detj
+  real(kind=r_def), dimension(nlayers+1) :: rmult_wt
 
   rmult_wt(1) = 1.0_r_def
   rmult_wt(2:nlayers) = 0.5_r_def
@@ -128,20 +132,11 @@ subroutine convert_w2_wind_code(nlayers,                                       &
 
   dzdx1(:) = 0.0_r_def
   dzdx2(:) = 0.0_r_def
-  dzdx3(:,:) = 0.0_r_def
-  ! Calculate dz/dx3 at the cell bottom & top
-  ! dz/dx3 is discontinuous across cell interfaces,
-  ! so we calculate it separately at the bottom and top of the cell
-  do kk = 1, 2
-    bt = vertical_dofs(kk)
-    do df = 1, ndf_wx
-      idxs = map_wx(df)
-      idxe = map_wx(df) + nlayers - 1
-      dzdx3(:, kk) = dzdx3(:, kk) + &
-        chi3(idxs:idxe)*diff_basis_wx(3, df, bt)
-    end do
-  end do
-  ! Calculate dz/dx[12] at the cell bottom
+  dzdx3_ov_detj(:) = 0.0_r_def
+
+  ! Calculate dz/dx[12] and (dz/dx3) / detj at the cell interface
+  ! dz/dx3 and detj are discontinuous at the cell interface
+  ! but their ratio is continuous
   do df = 1, ndf_wx
     idxs = map_wx(df)
     idxe = map_wx(df) + nlayers - 1
@@ -149,21 +144,17 @@ subroutine convert_w2_wind_code(nlayers,                                       &
       chi3(idxs:idxe)*diff_basis_wx(1, df, B)
     dzdx2(1:nlayers) = dzdx2(1:nlayers) + &
       chi3(idxs:idxe)*diff_basis_wx(2, df, B)
+    dzdx3_ov_detj(1:nlayers) = dzdx3_ov_detj(1:nlayers) + &
+      chi3(idxs:idxe)*diff_basis_wx(3, df, B)
+    ! toppest cell interface
+    dzdx1(nlayers+1) = dzdx1(nlayers+1) + &
+      chi3(map_wx(df)+nlayers-1)*diff_basis_wx(1, df, T)
+    dzdx2(nlayers+1) = dzdx2(nlayers+1) + &
+      chi3(map_wx(df)+nlayers-1)*diff_basis_wx(2, df, T)
+    dzdx3_ov_detj(nlayers+1) = dzdx3_ov_detj(nlayers+1) + &
+      chi3(map_wx(df)+nlayers-1)*diff_basis_wx(3, df, T)
   end do
-
-  ! Calculate jacobian at the bottom
-  detj(1,1) = detj_w2(map_w2(B))
-  do k = 2, nlayers
-    detj(k,1) = detj_w2(map_w2(B)+k-1) * &
-                2.0_r_def * dzdx3(k,1) / (dzdx3(k,1) + dzdx3(k-1,2))
-  end do
-
-  ! Calculate jacobian at the top
-  do k = 1, nlayers - 1
-    detj(k,2) = detj_w2(map_w2(T)+k-1) * &
-                2.0_r_def * dzdx3(k,2) / (dzdx3(k+1,1) + dzdx3(k,2))
-  end do
-  detj(nlayers,2) = detj_w2(map_w2(T)+nlayers-1)
+  dzdx3_ov_detj(:) = dzdx3_ov_detj(:) / detj_w2_above(map_w2(B):map_w2(B)+nlayers)
 
   if (prog_to_phys) then
     ! Calculate horizontal component
@@ -177,16 +168,21 @@ subroutine convert_w2_wind_code(nlayers,                                       &
 
     ! Calculate vertical component
     u_out(map_w2(B):map_w2(B)+nlayers) = 0.0_r_def
-    ! loop for cell bottom & top
-    do kk = 1, 2
-      bt = vertical_dofs(kk)
-      do k = 1, nlayers
-        u_out(map_w2(bt)+k-1) = u_out(map_w2(bt)+k-1) + ( &
-          0.5_r_def*(u_in(map_w2(W)+k-1) + u_in(map_w2(E)+k-1))*dzdx1(k+kk-1) - &
-          0.5_r_def*(u_in(map_w2(S)+k-1) + u_in(map_w2(N)+k-1))*dzdx2(k+kk-1) + &
-                                           u_in(map_w2(bt)+k-1)*dzdx3(k,kk) ) &
-          / detj(k,kk)
-      end do
+    ! Calculate contribution from above side of cell interface)
+    do k = 1, nlayers
+      u_out(map_w2(B)+k-1) = u_out(map_w2(B)+k-1) + ( &
+          0.5_r_def*(u_in(map_w2(W)+k-1) + u_in(map_w2(E)+k-1))*dzdx1(k) -    &
+          0.5_r_def*(u_in(map_w2(S)+k-1) + u_in(map_w2(N)+k-1))*dzdx2(k) )    &
+        / detj_w2_above(map_w2(B)+k-1)                                        &
+        + u_in(map_w2(B)+k-1)*dzdx3_ov_detj(k)
+    end do
+    ! Calculate contribution from below side of cell interface)
+    do k = 1, nlayers
+      u_out(map_w2(T)+k-1) = u_out(map_w2(T)+k-1) + ( &
+          0.5_r_def*(u_in(map_w2(W)+k-1) + u_in(map_w2(E)+k-1))*dzdx1(k+1) -  &
+          0.5_r_def*(u_in(map_w2(S)+k-1) + u_in(map_w2(N)+k-1))*dzdx2(k+1) )  &
+        / detj_w2_below(map_w2(T)+k-1)                                        &
+        + u_in(map_w2(T)+k-1)*dzdx3_ov_detj(k+1)
     end do
     u_out(map_w2(B):map_w2(B)+nlayers) = &
       rmult_wt(:) * u_out(map_w2(B):map_w2(B)+nlayers)
@@ -195,7 +191,7 @@ subroutine convert_w2_wind_code(nlayers,                                       &
 
     ! Calculate horizontal component
     do j = 1, ABS(face_selector_ew(map_2d(1))) + ABS(face_selector_ns(map_2d(1)))
-      df = face_from_face_selector(j, face_selector_ew(map_2d(1)), &
+      df = face_from_face_selector(j, face_selector_ew(map_2d(1)),            &
                                       face_selector_ns(map_2d(1)))
       do k = 1, nlayers
         u_out(map_w2(df)+k-1) = u_in(map_w2(df)+k-1) * dA(map_w2(df)+k-1)
@@ -203,29 +199,33 @@ subroutine convert_w2_wind_code(nlayers,                                       &
     end do
 
     ! Calculate vertical component
-
     u_out(map_w2(B):map_w2(B)+nlayers) = u_in(map_w2(B):map_w2(B)+nlayers)
-    vz_base_wt(:) = 0.0_r_def
-    ! loop for cell bottom & top
-    do kk = 1, 2
-      bt = vertical_dofs(kk)
-      do k = 1, nlayers
-        u_out(map_w2(bt)+k-1) = u_out(map_w2(bt)+k-1) -                &
-          rmult_wt(kk+k-1) * 0.5_r_def * (                             &
-            ( u_in(map_w2(W)+k-1)*dA(map_w2(W)+k-1) +                  &
-              u_in(map_w2(E)+k-1)*dA(map_w2(E)+k-1)                    &
-            ) * dzdx1(k+kk-1) -                                          &
-            ( u_in(map_w2(S)+k-1)*dA(map_w2(S)+k-1) +                  &
-              u_in(map_w2(N)+k-1)*dA(map_w2(N)+k-1)                    &
-            ) * dzdx2(k+kk-1)                                            &
-          ) / detj(k,kk)
-        vz_base_wt(k+kk-1) = vz_base_wt(k+kk-1) +                      &
-          rmult_wt(kk+k-1) * dzdx3(k,kk) / detj(k,kk)
-      end do
+    ! Calculate contribution from above side of cell interface
+    do k = 1, nlayers
+      u_out(map_w2(B)+k-1) = u_out(map_w2(B)+k-1) -                          &
+        rmult_wt(k) * 0.5_r_def * (                                          &
+          ( u_in(map_w2(W)+k-1)*dA(map_w2(W)+k-1) +                          &
+            u_in(map_w2(E)+k-1)*dA(map_w2(E)+k-1)                            &
+          ) * dzdx1(k) -                                                     &
+          ( u_in(map_w2(S)+k-1)*dA(map_w2(S)+k-1) +                          &
+            u_in(map_w2(N)+k-1)*dA(map_w2(N)+k-1)                            &
+          ) * dzdx2(k)                                                       &
+        ) / detj_w2_above(map_w2(B)+k-1)
     end do
-
-    u_out(map_w2(B):map_w2(B)+nlayers) = &
-      u_out(map_w2(B):map_w2(B)+nlayers) / vz_base_wt(1:nlayers+1)
+    ! Calculate contribution from below side of cell interface
+    do k = 1, nlayers
+      u_out(map_w2(T)+k-1) = u_out(map_w2(T)+k-1) -                          &
+        rmult_wt(k+1) * 0.5_r_def * (                                        &
+          ( u_in(map_w2(W)+k-1)*dA(map_w2(W)+k-1) +                          &
+            u_in(map_w2(E)+k-1)*dA(map_w2(E)+k-1)                            &
+          ) * dzdx1(k+1) -                                                   &
+          ( u_in(map_w2(S)+k-1)*dA(map_w2(S)+k-1) +                          &
+            u_in(map_w2(N)+k-1)*dA(map_w2(N)+k-1)                            &
+          ) * dzdx2(k+1)                                                     &
+        ) / detj_w2_below(map_w2(T)+k-1)
+    end do
+    u_out(map_w2(B):map_w2(B)+nlayers) =                                     &
+      u_out(map_w2(B):map_w2(B)+nlayers) / dzdx3_ov_detj(1:nlayers+1)
 
   end if
 
